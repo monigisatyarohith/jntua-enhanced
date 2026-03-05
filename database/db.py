@@ -1,6 +1,6 @@
 """
 Database Layer — SQLite
-Tables: users, departments, faculty, subjects, timetable_slots, room_assignments
+Enhanced for Hackathon Spec: generation logs, faculty availability, CSV import
 """
 import sqlite3
 import os
@@ -11,13 +11,13 @@ def get_conn():
     conn = sqlite3.connect(DB_PATH, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA journal_mode = WAL")
     return conn
 
 def init_db():
     conn = get_conn()
     c = conn.cursor()
 
-    # ── USERS ────────────────────────────────────────────────
     c.execute("""
     CREATE TABLE IF NOT EXISTS users (
         id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -32,7 +32,6 @@ def init_db():
         created_at  TEXT DEFAULT (datetime('now'))
     )""")
 
-    # ── LOGIN ATTEMPTS (rate limiting) ───────────────────────
     c.execute("""
     CREATE TABLE IF NOT EXISTS login_attempts (
         id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -42,7 +41,6 @@ def init_db():
         attempted_at TEXT DEFAULT (datetime('now'))
     )""")
 
-    # ── DEPARTMENTS ──────────────────────────────────────────
     c.execute("""
     CREATE TABLE IF NOT EXISTS departments (
         id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -52,7 +50,6 @@ def init_db():
         created_at  TEXT DEFAULT (datetime('now'))
     )""")
 
-    # ── FACULTY ──────────────────────────────────────────────
     c.execute("""
     CREATE TABLE IF NOT EXISTS faculty (
         id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -67,7 +64,17 @@ def init_db():
         created_at      TEXT DEFAULT (datetime('now'))
     )""")
 
-    # ── SUBJECTS ─────────────────────────────────────────────
+    # Faculty availability matrix (day+period)
+    c.execute("""
+    CREATE TABLE IF NOT EXISTS faculty_availability (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        faculty_id  INTEGER NOT NULL REFERENCES faculty(id) ON DELETE CASCADE,
+        day         TEXT NOT NULL,
+        time_slot   TEXT NOT NULL,
+        available   INTEGER DEFAULT 1,
+        UNIQUE(faculty_id, day, time_slot)
+    )""")
+
     c.execute("""
     CREATE TABLE IF NOT EXISTS subjects (
         id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -85,7 +92,6 @@ def init_db():
         UNIQUE(code, regulation)
     )""")
 
-    # ── SUBJECT-FACULTY MAPPING ──────────────────────────────
     c.execute("""
     CREATE TABLE IF NOT EXISTS subject_faculty (
         id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -95,7 +101,6 @@ def init_db():
         UNIQUE(subject_id, faculty_id, role)
     )""")
 
-    # ── GENERATED TIMETABLE SLOTS ────────────────────────────
     c.execute("""
     CREATE TABLE IF NOT EXISTS timetable_slots (
         id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -112,8 +117,6 @@ def init_db():
         generated_at TEXT DEFAULT (datetime('now'))
     )""")
 
-    # ── ROOM ASSIGNMENTS (admin-managed) ─────────────────────
-    # One classroom + one lab per branch per year per semester
     c.execute("""
     CREATE TABLE IF NOT EXISTS room_assignments (
         id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -122,14 +125,33 @@ def init_db():
         branch      TEXT NOT NULL,
         classroom   TEXT NOT NULL,
         lab_room    TEXT NOT NULL,
+        capacity    INTEGER DEFAULT 60,
         updated_at  TEXT DEFAULT (datetime('now')),
         UNIQUE(year, semester, branch)
+    )""")
+
+    # Generation logs — mandatory per spec
+    c.execute("""
+    CREATE TABLE IF NOT EXISTS generation_logs (
+        id              INTEGER PRIMARY KEY AUTOINCREMENT,
+        year            INTEGER,
+        semester        INTEGER,
+        regulation      TEXT,
+        branches        TEXT,
+        status          TEXT NOT NULL CHECK(status IN ('success','failed','partial')),
+        execution_time  REAL,
+        soft_score      INTEGER,
+        hard_violations INTEGER DEFAULT 0,
+        conflict_count  INTEGER DEFAULT 0,
+        error_message   TEXT,
+        model_used      TEXT DEFAULT 'llama-3.3-70b-versatile',
+        triggered_by    TEXT DEFAULT 'manual',
+        created_at      TEXT DEFAULT (datetime('now'))
     )""")
 
     conn.commit()
     conn.close()
 
-# ── HELPERS ──────────────────────────────────────────────────
 def fetchall(query, params=()):
     conn = get_conn()
     rows = conn.execute(query, params).fetchall()

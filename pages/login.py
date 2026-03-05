@@ -63,8 +63,8 @@ def show():
         </div>
         """, unsafe_allow_html=True)
 
-        with st.expander("🧪 Demo Credentials"):
-            st.code("""Super Admin:
+        st.markdown("**Demo Credentials**")
+        st.code("""Super Admin:
   Username: superadmin
   Password: Admin@JNTUA2024
 
